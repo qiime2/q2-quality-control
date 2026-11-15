@@ -11,7 +11,9 @@ from qiime2.plugin import (Str, Plugin, Choices, Range, Float, Int, Bool,
                            Threads, MetadataColumn, Visualization,
                            Categorical, Citations, TypeMap,
                            TypeMatch, Metadata, Collection)
-from q2_types.feature_data import FeatureData, Sequence, Taxonomy
+from q2_types.feature_data import (
+    FeatureData, LinkedSequence, Sequence, Taxonomy
+)
 from q2_types.sample_data import SampleData
 from q2_types.per_sample_sequences import (
     SequencesWithQuality, PairedEndSequencesWithQuality)
@@ -443,7 +445,7 @@ plugin.visualizers.register_function(
     inputs={
         'decontam_scores': Collection[FeatureData[DecontamScore]],
         'table': Collection[FeatureTable[Frequency]],
-        'rep_seqs': FeatureData[Sequence]
+        'rep_seqs': FeatureData[Sequence | LinkedSequence]
     },
     parameters={
         'threshold':  Float % Range(0.0, 1.0, inclusive_end=True),
@@ -472,7 +474,7 @@ plugin.visualizers.register_function(
 plugin.pipelines.register_function(
     function=decontam_identify_batches,
     inputs={'table': FeatureTable[Frequency],
-            'rep_seqs': FeatureData[Sequence]},
+            'rep_seqs': FeatureData[Sequence | LinkedSequence]},
     parameters={'metadata': Metadata,
                 'split_column': Str,
                 'method': Str % Choices(_DECON_METHOD_OPT),

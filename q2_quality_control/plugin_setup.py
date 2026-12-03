@@ -11,7 +11,9 @@ from qiime2.plugin import (Str, Plugin, Choices, Range, Float, Int, Bool,
                            Threads, MetadataColumn, Visualization,
                            Categorical, Citations, TypeMap,
                            TypeMatch, Metadata, Collection)
-from q2_types.feature_data import FeatureData, Sequence, Taxonomy
+from q2_types.feature_data import (
+    FeatureData, LinkedSequence, Sequence, Taxonomy
+)
 from q2_types.sample_data import SampleData
 from q2_types.per_sample_sequences import (
     SequencesWithQuality, PairedEndSequencesWithQuality)
@@ -97,9 +99,12 @@ P_method, P_left_justify, _ = TypeMap({
     (Str % Choices("vsearch"), Bool): Visualization,
 })
 
+T_query = TypeMatch([Sequence, LinkedSequence])
+
 plugin.methods.register_function(
     function=exclude_seqs,
-    inputs=seq_inputs,
+    inputs={'query_sequences': FeatureData[T_query],
+            'reference_sequences': FeatureData[Sequence]},
     parameters={'method': P_method,
                 'perc_identity': Float % Range(0.0, 1.0, inclusive_end=True),
                 'evalue': Float,
@@ -107,20 +112,29 @@ plugin.methods.register_function(
                 'threads': Threads,
                 'left_justify': P_left_justify,
                 },
-    outputs=[('sequence_hits', FeatureData[Sequence]),
-             ('sequence_misses', FeatureData[Sequence])],
-    input_descriptions=seq_inputs_descriptions,
+    outputs=[('sequence_hits', FeatureData[T_query]),
+             ('sequence_misses', FeatureData[T_query])],
+    input_descriptions={
+        'query_sequences': (
+            'Sequences to test for exclusion. Linked sequences require '
+            'method vsearch.'),
+        'reference_sequences': seq_inputs_descriptions['reference_sequences'],
+    },
     parameter_descriptions={
         'method': ('Alignment method to use for matching feature sequences '
                    'against reference sequences'),
         'perc_identity': ('Reject match if percent identity to reference is '
-                          'lower. Must be in range [0.0, 1.0]'),
+                          'lower. Must be in range [0.0, 1.0]. For linked '
+                          'sequences, the gap between the reads is ignored; '
+                          'other insertions or deletions count against '
+                          'identity.'),
         'evalue': ('BLAST expectation (E) value threshold for saving hits. '
                    'Reject if E value is higher than threshold. This '
                    'threshold is disabled by default.'),
         'perc_query_aligned': (
             'Percent of query sequence that must align to reference in order '
-            'to be accepted as a hit.'),
+            'to be accepted as a hit. For linked sequences, this applies to '
+            'both reads together.'),
         'threads': (
             'Number of threads to use. Only applies to vsearch method.'),
         'left_justify': ('Reject match if the pairwise alignment begins with '
@@ -128,10 +142,11 @@ plugin.methods.register_function(
     },
     output_descriptions={
         'sequence_hits': (
-            'Subset of feature sequences that align to reference sequences'),
+            'Subset of feature sequences that align to reference sequences. '
+            ),
         'sequence_misses': (
             'Subset of feature sequences that do not align to reference '
-            'sequences')
+            )
     },
     name='Exclude sequences by alignment',
     description=(
@@ -146,7 +161,9 @@ plugin.methods.register_function(
         'perc_identity, perc_query_aligned, and evalue thresholds (the '
         'latter only if method==BLAST and an evalue is set). Set '
         'perc_identity==0 and/or perc_query_aligned==0 to disable these '
-        'filtering thresholds as necessary.'),
+        'filtering thresholds as necessary. Linked sequences require method '
+        'vsearch; both reads are aligned together, ignoring the gap between '
+        'them.'),
     citations=[citations['camacho2009blast+']]
 )
 

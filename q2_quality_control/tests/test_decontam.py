@@ -13,7 +13,6 @@ import biom
 from qiime2.plugin.testing import TestPluginBase
 from q2_quality_control.decontam import (decontam_identify)
 from skbio.sequence import DNA
-from q2_types.feature_data import LinkedDNA
 
 from q2_quality_control._threshold_graph._visualizer import (
     decontam_score_viz)
@@ -422,26 +421,6 @@ class TestVizualization(TestPluginBase):
                            threshold=0.1,
                            rep_seqs=None, weighted=False)
         self.assertScore_Viz_Basics(self.output_dir)
-
-    def test_linked_rep_seqs(self):
-        seqs = ['ACGTACGT TTGGCCAA', 'TTTT', 'AAAA CCCC', 'CCCC', 'GGG']
-        indexes = ['abc', 'def', 'jkl', 'mno', 'pqr']
-        linked_seqs = [LinkedDNA(seq, metadata={'id': idx})
-                       for seq, idx in zip(seqs, indexes)]
-        decontam_score_viz(output_dir=self.output_dir,
-                           table=self.input_table,
-                           decontam_scores=self.input_scores,
-                           threshold=0.1,
-                           rep_seqs=linked_seqs, weighted=False)
-        self.assertScore_Viz_Basics(self.output_dir)
-        index_fp = os.path.join(self.output_dir, 'index.html')
-        with open(index_fp, 'r') as fh:
-            index_contents = fh.read()
-        self.assertIn('ACGTACGT TTGGCCAA', index_contents)
-        contam_fp = os.path.join(self.output_dir, 'contam.fasta')
-        with open(contam_fp, 'r') as fh:
-            contam_contents = fh.read()
-        self.assertEqual(contam_contents, '>jkl\nAAAA CCCC\n')
 
 
 if __name__ == '__main__':

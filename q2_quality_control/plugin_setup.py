@@ -460,7 +460,7 @@ plugin.visualizers.register_function(
     inputs={
         'decontam_scores': Collection[FeatureData[DecontamScore]],
         'table': Collection[FeatureTable[Frequency]],
-        'rep_seqs': FeatureData[Sequence | LinkedSequence]
+        'rep_seqs': FeatureData[Sequence]
     },
     parameters={
         'threshold':  Float % Range(0.0, 1.0, inclusive_end=True),
@@ -489,7 +489,7 @@ plugin.visualizers.register_function(
 plugin.pipelines.register_function(
     function=decontam_identify_batches,
     inputs={'table': FeatureTable[Frequency],
-            'rep_seqs': FeatureData[Sequence | LinkedSequence]},
+            'rep_seqs': FeatureData[Sequence]},
     parameters={'metadata': Metadata,
                 'split_column': Str,
                 'method': Str % Choices(_DECON_METHOD_OPT),

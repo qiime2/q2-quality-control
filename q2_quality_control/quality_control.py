@@ -6,11 +6,15 @@
 # The full license is in the file LICENSE, distributed with this software.
 # ----------------------------------------------------------------------------
 
+import tempfile
+
 import biom
-from q2_types.feature_data import DNAFASTAFormat
+from q2_types.feature_data import DNAFASTAFormat, FASTAFormat, LinkedDNA
 import pandas as pd
 import qiime2.util
+import skbio
 from ._blast import _search_seqs
+from ._linked_vsearch import _search_glued_linked
 from ._utilities import (
     _evaluate_composition, _visualize, _pointplot_multiple_y)
 from ._evaluate_seqs import _evaluate_seqs
@@ -19,7 +23,16 @@ from ._evaluate_taxonomy import _evaluate_taxonomy
 left_justify_supported_methods = {'vsearch'}
 
 
-def exclude_seqs(query_sequences: DNAFASTAFormat,
+def _search_records(records, search, *args, **kwargs):
+    '''Write records (skbio sequences) to a temporary FASTA file and return
+    the hit IDs of search(<file>, *args, **kwargs).'''
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.fasta') as fh:
+        skbio.io.write((seq for seq in records), format='fasta', into=fh)
+        fh.flush()
+        return search(fh.name, *args, **kwargs)
+
+
+def exclude_seqs(query_sequences: FASTAFormat,
                  reference_sequences: DNAFASTAFormat, method: str = 'blast',
                  perc_identity: float = 0.97, evalue: float = None,
                  perc_query_aligned: float = 0.97, threads: int = 1,
@@ -30,36 +43,50 @@ def exclude_seqs(query_sequences: DNAFASTAFormat,
         raise ValueError("Enabling left_justify is not compatible with "
                          "method=%r, check the documentation for valid "
                          "combinations" % (method, ))
-    # BLAST query seqs vs. ref db of contaminants (or targets)
-    hit_ids = _search_seqs(
-        query_sequences, reference_sequences, evalue=evalue,
-        perc_identity=perc_identity, threads=threads,
+    search_params = dict(
+        evalue=evalue, perc_identity=perc_identity, threads=threads,
         perc_query_aligned=perc_query_aligned, method=method,
         left_justify=left_justify)
 
-    # convert query_sequences to series for filtering
-    query_series = query_sequences.view(pd.Series)
+    # LinkedDNA reads both plain and linked (forward<space>reverse) records
+    seqs = list(skbio.io.read(str(query_sequences), format='fasta',
+                              constructor=LinkedDNA, keep_spaces=True))
+    merged, linked = [], []
+    for seq in seqs:
+        (linked if ' ' in str(seq) else merged).append(seq)
+    if linked and method != 'vsearch':
+        raise ValueError("Linked sequences (forward and reverse read "
+                         "separated by a space) are only supported with "
+                         "method='vsearch', not method=%r." % (method, ))
 
-    # if no hits are in hit_ids, return empty hits and query_series as misses
-    if len(hit_ids) < 1:
-        hits_seqs = pd.Series(dtype='string')
-        return hits_seqs, query_series
-    # if all query seqs are hits, return query_series as hits and empty misses
-    elif len(hit_ids) == len(query_series):
-        misses_seqs = pd.Series(dtype='string')
-        return query_series, misses_seqs
-    # otherwise filter seqs from seq file
-    else:
-        hits_seqs = {}
-        misses_seqs = {}
-        for seq_id, seq in query_series.items():
-            seq = str(seq)
-            if seq_id in hit_ids:
-                hits_seqs[seq_id] = seq
-            else:
-                misses_seqs[seq_id] = seq
-        return (pd.Series(hits_seqs, dtype='string'),
-                pd.Series(misses_seqs, dtype='string'))
+    hit_ids = set()
+    if not linked:
+        hit_ids.update(_search_seqs(
+            query_sequences, reference_sequences, **search_params))
+    elif merged:
+        hit_ids.update(_search_records(
+            merged, _search_seqs, reference_sequences, **search_params))
+
+    if linked:
+        glued = []
+        for seq in linked:
+            fwd, rev = str(seq).split(' ')
+            glued.append(skbio.DNA(fwd + rev,
+                                   metadata={'id': seq.metadata['id']}))
+        hit_ids.update(_search_records(
+            glued, _search_glued_linked, reference_sequences,
+            perc_identity=perc_identity, threads=threads,
+            perc_query_aligned=perc_query_aligned,
+            left_justify=left_justify))
+
+    hits, misses = {}, {}
+    for seq in seqs:
+        if seq.metadata['id'] in hit_ids:
+            hits[seq.metadata['id']] = str(seq)
+        else:
+            misses[seq.metadata['id']] = str(seq)
+    return (pd.Series(hits, dtype='string'),
+            pd.Series(misses, dtype='string'))
 
 
 def evaluate_composition(

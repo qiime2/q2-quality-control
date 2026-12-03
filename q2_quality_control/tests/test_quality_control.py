@@ -12,7 +12,7 @@ import qiime2
 import biom
 from warnings import filterwarnings
 from qiime2.plugin.testing import TestPluginBase
-from q2_types.feature_data import DNAFASTAFormat
+from q2_types.feature_data import DNAFASTAFormat, LinkedDNAFASTAFormat
 import pandas.testing as pdt
 from q2_quality_control.quality_control import (
     exclude_seqs, evaluate_composition, evaluate_seqs, evaluate_taxonomy)
@@ -23,6 +23,7 @@ from q2_quality_control._utilities import (
     _find_nearest_common_lineage, _interpret_metric_selection,
     _match_samples_by_index, _validate_metadata_and_exp_table)
 from q2_quality_control._evaluate_seqs import _evaluate_seqs
+from q2_quality_control._linked_vsearch import _junction_free_identity
 from q2_quality_control._evaluate_taxonomy import (
     _evaluate_taxonomy, _extract_taxa_names, _index_is_subset,
     _validate_indices_and_set_joining_mode)
@@ -228,6 +229,119 @@ class SequenceQualityControlTests(SequenceQualityControlBase):
         self.assertEqual(sorted(missed.index), sorted(
             _dnafastaformats_to_series(self.query_seqs_short).index))
         self.assertEqual(sorted(obs.index), [])
+
+
+class LinkedSequenceTests(SequenceQualityControlBase):
+
+    def setUp(self):
+        super().setUp()
+
+        def _load_LinkedDNAFASTAFormat(reads_fn):
+            reads_fp = self.get_data_path(reads_fn)
+            return LinkedDNAFASTAFormat(reads_fp, mode='r')
+
+        self.linked_query = _load_LinkedDNAFASTAFormat(
+            'linked-query-sequences.fasta')
+        self.linked_query_indels = _load_LinkedDNAFASTAFormat(
+            'linked-query-indels.fasta')
+        self.linked_query_partial = _load_LinkedDNAFASTAFormat(
+            'linked-query-partial-coverage.fasta')
+        self.linked_query_left_justify = _load_LinkedDNAFASTAFormat(
+            'linked-query-left-justified.fasta')
+
+    def test_exclude_seqs_linked_vsearch(self):
+        obs, missed = exclude_seqs(
+            self.linked_query, self.bacterial_ref, method='vsearch')
+        self.assertEqual(
+            sorted(obs.index),
+            ['1111856-merged', '1111879-5mis-rev', '1111882-2mis',
+             '1111883-overlap', '1111886-gap'])
+        self.assertEqual(
+            sorted(missed.index),
+            ['1111867-rev-only', '1111874-fwd-only',
+             'SH076371.07FU_DQ528766_reps-both-fungal',
+             'SH076386.07FU_AF422960_refs-merged'])
+        # original records are returned (linked ones with the space)
+        exp = self.linked_query.view(pd.Series)
+        for seqs in (obs, missed):
+            for id_, seq in seqs.items():
+                self.assertEqual(seq, str(exp[id_]))
+        self.assertIn(' ', obs['1111886-gap'])
+
+    def test_exclude_seqs_linked_blast_not_supported(self):
+        for method in ('blast', 'blastn-short'):
+            with self.assertRaisesRegex(ValueError, "method='vsearch'"):
+                exclude_seqs(self.linked_query, self.bacterial_ref,
+                             method=method)
+
+    def test_exclude_seqs_linked_vsearch_99_perc_identity(self):
+        # 1111882-2mis (98%) and 1111879-5mis-rev (97.5%) are below 99%
+        obs, missed = exclude_seqs(
+            self.linked_query, self.bacterial_ref, method='vsearch',
+            perc_identity=0.99)
+        self.assertEqual(
+            sorted(obs.index),
+            ['1111856-merged', '1111883-overlap', '1111886-gap'])
+
+    def test_exclude_seqs_linked_vsearch_indels(self):
+        # the gap between the reads is ignored, real indels count against
+        # identity
+        obs, missed = exclude_seqs(
+            self.linked_query_indels, self.bacterial_ref, method='vsearch')
+        self.assertEqual(
+            sorted(obs.index), ['1111886-del1', '1111886-no-indel'])
+        self.assertEqual(
+            sorted(missed.index), ['1111886-del10', '1111886-ins40'])
+
+    # identity calculation test
+    def test_junction_free_identity(self):
+        # caln strings as reported by vsearch
+        # M: both seqs have letter; I: insertion; D: deletion
+        # gap between the reads: the 50 nt junction (50I) is ignored
+        self.assertEqual(_junction_free_identity('99M50I101M', 200, 0), 1.0)
+        # overlapping reads: the duplicated overlap is the junction
+        self.assertEqual(_junction_free_identity('99M50D151M', 250, 0), 1.0)
+        # 1 nt deletion (a run of one has no number) next to the junction
+        self.assertEqual(
+            _junction_free_identity('50MI48M50I101M', 199, 0), 199 / 200)
+        # 40 nt insertion counts against identity
+        self.assertEqual(
+            _junction_free_identity('50M40D49M50I101M', 200, 0), 200 / 240)
+        # terminal gaps (reference longer) are ignored
+        self.assertEqual(
+            _junction_free_identity('127I99M50I101M133I', 200, 0), 1.0)
+        # mismatches count
+        self.assertEqual(
+            _junction_free_identity('100M50I100M', 195, 5), 0.975)
+        # no gap at all
+        self.assertEqual(_junction_free_identity('250M', 250, 0), 1.0)
+
+    def test_exclude_seqs_linked_vsearch_partial_read_coverage(self):
+        # the reverse read ends with 40 nt past the reference end, which do
+        # not count as aligned, so the glued reads are 80% covered
+        obs, missed = exclude_seqs(
+            self.linked_query_partial, self.bacterial_ref, method='vsearch')
+        self.assertEqual(sorted(missed.index), ['1111886-overhang'])
+        obs, missed = exclude_seqs(
+            self.linked_query_partial,
+            self.bacterial_ref, method='vsearch', perc_query_aligned=0.75)
+        self.assertEqual(sorted(obs.index), ['1111886-overhang'])
+
+    def test_exclude_seqs_linked_vsearch_left_justify(self):
+        # 1111886-leftjustmatch begins at the reference start,
+        # 1111886-noleftjustmatch 10 nt later
+        obs, missed = exclude_seqs(
+            self.linked_query_left_justify,
+            self.bacterial_ref, method='vsearch', left_justify=True)
+        self.assertEqual(sorted(obs.index), ['1111886-leftjustmatch'])
+        self.assertEqual(
+            sorted(missed.index), ['1111886-noleftjustmatch'])
+        obs, missed = exclude_seqs(
+            self.linked_query_left_justify,
+            self.bacterial_ref, method='vsearch')
+        self.assertEqual(
+            sorted(obs.index),
+            ['1111886-leftjustmatch', '1111886-noleftjustmatch'])
 
 
 class UtilitiesTests(QualityControlTestsBase):

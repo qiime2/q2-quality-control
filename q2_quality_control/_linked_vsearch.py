@@ -17,7 +17,8 @@ def _search_glued_linked(query_sequences, reference_sequences, perc_identity,
     '''Search glued linked reads with vsearch and return the hit IDs.
 
     --id: required, but identity is recalculated below.
-    --mid: identity ignoring all gaps (pre-filter only on places where both seqs are present).
+    --mid: identity ignoring all gaps (pre-filter only on places where
+    both seqs are present).
     --userfields: columns of the results table (--userout), used to
     compute coverage and identity.
     '''
@@ -35,7 +36,7 @@ def _search_glued_linked(query_sequences, reference_sequences, perc_identity,
             for line in fh:
                 (query_id, target, query_len, start, end, matches,
                  mismatches, caln) = line.rstrip('\n').split('\t')
-                if target == '*': # no hit for this query
+                if target == '*':  # no hit for this query
                     continue
                 identity = _junction_free_identity(
                     caln, int(matches), int(mismatches))

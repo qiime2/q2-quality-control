@@ -24,8 +24,8 @@ left_justify_supported_methods = {'vsearch'}
 
 
 def _search_records(records, search, *args, **kwargs):
-    '''Write records (skbio sequences) to a temporary FASTA file and return
-    the hit IDs of search(<file>, *args, **kwargs).'''
+    '''Write records (skbio sequences) to a temporary FASTA file for'''
+    ''' linked sequence search.'''
     with tempfile.NamedTemporaryFile(mode='w', suffix='.fasta') as fh:
         skbio.io.write((seq for seq in records), format='fasta', into=fh)
         fh.flush()
@@ -48,7 +48,6 @@ def exclude_seqs(query_sequences: FASTAFormat,
         perc_query_aligned=perc_query_aligned, method=method,
         left_justify=left_justify)
 
-    # LinkedDNA reads both plain and linked (forward<space>reverse) records
     seqs = list(skbio.io.read(str(query_sequences), format='fasta',
                               constructor=LinkedDNA, keep_spaces=True))
     merged, linked = [], []

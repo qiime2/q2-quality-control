@@ -93,17 +93,18 @@ filter_parameter_descriptions = {
                     'to the reference database.'
 }
 
-P_method, P_left_justify, _ = TypeMap({
-    (Str % Choices("blast", "blastn-short"), Bool % Choices(False)):
-        Visualization,
-    (Str % Choices("vsearch"), Bool): Visualization,
+P_method, P_left_justify, T_query, T_out = TypeMap({
+    (Str % Choices("blast", "blastn-short"), Bool % Choices(False),
+     FeatureData[Sequence]): FeatureData[Sequence],
+    (Str % Choices("vsearch"), Bool,
+     FeatureData[Sequence]): FeatureData[Sequence],
+    (Str % Choices("vsearch"), Bool,
+     FeatureData[LinkedSequence]): FeatureData[LinkedSequence],
 })
-
-T_query = TypeMatch([Sequence, LinkedSequence])
 
 plugin.methods.register_function(
     function=exclude_seqs,
-    inputs={'query_sequences': FeatureData[T_query],
+    inputs={'query_sequences': T_query,
             'reference_sequences': FeatureData[Sequence]},
     parameters={'method': P_method,
                 'perc_identity': Float % Range(0.0, 1.0, inclusive_end=True),
@@ -112,17 +113,13 @@ plugin.methods.register_function(
                 'threads': Threads,
                 'left_justify': P_left_justify,
                 },
-    outputs=[('sequence_hits', FeatureData[T_query]),
-             ('sequence_misses', FeatureData[T_query])],
-    input_descriptions={
-        'query_sequences': (
-            'Sequences to test for exclusion. Linked sequences require '
-            'method vsearch.'),
-        'reference_sequences': seq_inputs_descriptions['reference_sequences'],
-    },
+    outputs=[('sequence_hits', T_out),
+             ('sequence_misses', T_out)],
+    input_descriptions=seq_inputs_descriptions,
     parameter_descriptions={
         'method': ('Alignment method to use for matching feature sequences '
-                   'against reference sequences'),
+                   'against reference sequences. Linked sequences require '
+                   'method vsearch.'),
         'perc_identity': ('Reject match if percent identity to reference is '
                           'lower. Must be in range [0.0, 1.0]. For linked '
                           'sequences, the gap between the reads is ignored; '
@@ -142,11 +139,10 @@ plugin.methods.register_function(
     },
     output_descriptions={
         'sequence_hits': (
-            'Subset of feature sequences that align to reference sequences. '
-            ),
+            'Subset of feature sequences that align to reference sequences'),
         'sequence_misses': (
             'Subset of feature sequences that do not align to reference '
-            )
+            'sequences')
     },
     name='Exclude sequences by alignment',
     description=(
